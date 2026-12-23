@@ -750,7 +750,7 @@
     .tv-eta b { font: 700 calc(var(--u) * 24) var(--font-mono); color:#fff; }
     .tv-eta span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
-    body.tv-mode #tv-exit { display:flex; position:fixed; z-index:950; left:50%; transform:translateX(-50%); top: calc(var(--safe) + var(--u) * 18); align-items:center; gap:8px; background: rgba(15,27,45,.92); color:#fff; border:1px solid rgba(255,255,255,.2); border-radius:999px; padding: calc(var(--u) * 14) calc(var(--u) * 22); font: 600 calc(var(--u) * 20) var(--font-body); transition: opacity .3s ease; }
+    body.tv-mode #tv-exit { display:flex; position:fixed; z-index:990; left:50%; transform:translateX(-50%); top: calc(var(--safe) + var(--u) * 18); align-items:center; gap:8px; background: rgba(15,27,45,.92); color:#fff; border:1px solid rgba(255,255,255,.2); border-radius:999px; padding: calc(var(--u) * 14) calc(var(--u) * 22); font: 600 calc(var(--u) * 20) var(--font-body); transition: opacity .3s ease; }
     body.tv-mode.tv-idle #tv-exit { opacity:0; pointer-events:none; }
     body.tv-mode.tv-needs-fs #tv-fs-hint { display:flex; position:fixed; inset:0; z-index:980; align-items:center; justify-content:center; background: rgba(5,8,14,.55); border:none; color:#fff; flex-direction:column; gap: calc(var(--u) * 18); font: 800 calc(var(--u) * 48) var(--font-display); }
     #tv-fs-hint small { font: 500 calc(var(--u) * 24) var(--font-body); color:#B8C4D4; }
@@ -3006,7 +3006,10 @@
     renderAll();
     if (mapReady) setTimeout(() => { map.invalidateSize(); fitMap(); }, 350);
     const wantTV = new URLSearchParams(location.search).get('modo') === 'tv' || tvStored().on;
-    if (role === 'transportadora' && wantTV) setTimeout(() => enterTV(), 400);
+    if (role === 'transportadora' && wantTV) {
+      if (tvAllowed()) setTimeout(() => enterTV(), 400);
+      else { storage.set(TV_KEY, { on: false }); tvSetUrl(false); }   // celular: limpa o modo que ficou salvo
+    }
   }
 
   function logout() {
@@ -3144,7 +3147,7 @@
     if (el.requestFullscreen && !document.fullscreenElement) el.requestFullscreen().catch(() => {}).finally(tvSyncFsHint);
   }
   function tvSyncScale() { document.body.style.setProperty('--tv-mark', (1.35 * tvScale()).toFixed(3)); }
-  function tvSyncFsHint() { document.body.classList.toggle('tv-needs-fs', tv.on && !tvIsFullscreen()); }
+  function tvSyncFsHint() { document.body.classList.toggle('tv-needs-fs', tv.on && !tvIsFullscreen() && !!document.fullscreenEnabled && !tv.fsDismissed); }
   function tvPoke() {
     document.body.classList.remove('tv-idle');
     clearTimeout(tv.idleTimer);
@@ -3154,8 +3157,10 @@
     try { const u = new URL(location.href); on ? u.searchParams.set('modo', 'tv') : u.searchParams.delete('modo'); history.replaceState(null, '', u); } catch {}
   }
 
+  const tvAllowed = () => window.innerWidth > 900;   // Modo TV é pra TV/monitor, nunca pro celular
   function enterTV({ fromClick = false } = {}) {
     if (role !== 'transportadora' || tv.on) return;
+    if (!tvAllowed()) { storage.set(TV_KEY, { on: false }); return; }
     tv.on = true;
     const st = tvStored();
     tv.prevTheme = st.on && st.prevTheme ? st.prevTheme : currentTheme();   // depois de recarregar, lembra o tema de antes
@@ -3194,7 +3199,7 @@
   $('#tv-btn-ic').innerHTML = ICONS.tv;
   $('#tv-btn').addEventListener('click', () => enterTV({ fromClick: true }));
   $('#tv-exit').addEventListener('click', exitTV);
-  $('#tv-fs-hint').addEventListener('click', () => { tvRequestFullscreen(); tvPoke(); });
+  $('#tv-fs-hint').addEventListener('click', () => { tv.fsDismissed = true; tvRequestFullscreen(); tvSyncFsHint(); tvPoke(); });
   document.addEventListener('keydown', e => {
     if (e.target.closest && e.target.closest('input, select, textarea')) return;
     if (tv.on && e.key === 'Escape') { e.preventDefault(); exitTV(); return; }
@@ -3202,7 +3207,7 @@
   });
   document.addEventListener('fullscreenchange', tvSyncFsHint);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tvWakeLock(); });
-  window.addEventListener('resize', () => { if (tv.on) { tvSyncScale(); tvSyncFsHint(); restyleRoutes(); if (mapReady) map.invalidateSize(); } });
+  window.addEventListener('resize', () => { if (tv.on) { if (!tvAllowed()) return exitTV(); tvSyncScale(); tvSyncFsHint(); restyleRoutes(); if (mapReady) map.invalidateSize(); } });
   ['mousemove', 'mousedown', 'touchstart'].forEach(ev => document.addEventListener(ev, () => tv.on && tvPoke(), { passive: true }));
 
   // ---------------- Tema claro / escuro ----------------
