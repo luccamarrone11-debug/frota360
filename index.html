@@ -2432,6 +2432,7 @@
           <div class="field full"><label for="qt-client">Quem vai acompanhar</label><input id="qt-client" maxlength="50" placeholder="Ex: Ana"></div>
           <div class="field full"><label for="qt-addr">Endereço de destino</label><input id="qt-addr" maxlength="140" placeholder="Rua, número, bairro, cidade" autocomplete="street-address"><div class="qt-found" id="qt-found"></div></div>
         </div>
+        ${trucks.some(t => t.unitId !== 'u-quick') ? `<label class="lg-remember" style="margin-top:14px"><input type="checkbox" id="qt-clean" checked><span class="lg-check">${ICONS.check}</span>Começar do zero: remover os veículos e as filiais de exemplo</label>` : ''}
         <div class="form-error" id="qt-error" hidden></div>
         <div class="qt-note">A posição vai ser compartilhada pelo canal público ntfy.sh, com um código aleatório. Só quem tiver o link consegue acompanhar.</div>
         <div class="modal-actions"><button type="button" class="btn-ghost" data-close>Cancelar</button><button type="submit" class="btn-primary" id="qt-save">Criar viagem</button></div>
@@ -2464,10 +2465,16 @@
       if (!found) return fail('Não achei o endereço de destino. Inclua número, bairro e cidade.');
       const dc = found.coord;
       if (haversineKm(oc, dc) < 0.3) return fail('O destino está a menos de 300 m de você. Escolha um destino mais longe pra testar.');
+      // "conta nova": tira os exemplos (dá pra trazer de volta em Frota → Restaurar demonstração)
+      if ($('#qt-clean') && $('#qt-clean').checked) {
+        trucks = trucks.filter(x => x.unitId === 'u-quick');
+        alerts = []; saveAlerts();
+        company = { name: 'Frota de ' + data.driver, units: company.units.filter(x => x.id === 'u-quick') };
+      }
       // ponto de partida = onde você está agora
       let u = company.units.find(x => x.id === 'u-quick');
-      if (!u) { u = { id: 'u-quick', type: 'filial', city: 'Ponto de partida', coord: oc }; company.units.push(u); } else u.coord = oc;
-      saveCompany();
+      if (!u) { u = { id: 'u-quick', type: company.units.length ? 'filial' : 'matriz', city: 'Ponto de partida', coord: oc }; company.units.push(u); } else u.coord = oc;
+      saveCompany(); syncCompanyUI();
       trucks = trucks.filter(t => !(t.unitId === 'u-quick' && plateKey(t.plate) === plateKey(data.plate)));   // substitui a viagem rápida anterior desse veículo
       let code; do { code = 'FROTA360-' + randId(6).toUpperCase(); } while (byCode(code));
       const now = Date.now();
