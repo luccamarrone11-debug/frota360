@@ -791,6 +791,8 @@
     .qt-found { font-size:12px; margin-top:6px; min-height:16px; color: var(--text-2); }
     .qt-found.ok { color: var(--teal); } .qt-found.bad { color: var(--danger); }
     .qt-note { font-size:12px; color: var(--text-3); line-height:1.5; margin-top:14px; }
+    .field .opt { text-transform:none; letter-spacing:0; font-weight:500; opacity:.7; }
+    .mini-btn.wa-mini { text-decoration:none; color:#128C4A; border-color: rgba(37,211,102,.45); display:inline-flex; align-items:center; justify-content:center; }
     .wa-btn { display:inline-flex; align-items:center; gap:8px; text-decoration:none; background:#25D366; color:#fff; border-radius:9px; padding:10px 16px; font-weight:700; font-size:12.5px; }
 
     /* =====================================================================
@@ -919,7 +921,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-2</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-3</b></div>
       </div>
     </section>
   </div>
@@ -1389,7 +1391,8 @@
   const companyNameOf = t => (t && t._company) || company.name;
   const unitName = u => u ? (u.type === 'matriz' ? 'Matriz ' : 'Filial ') + u.city : '—';
   const originText = t => unitName(unitOf(t));
-  const ufSuffix = t => t.destUf && t.destUf !== 'OUTROS' ? '/' + t.destUf : '';
+  // não repete o estado quando a cidade já foi digitada com ele (ex: "Itajaí, SC")
+  const ufSuffix = t => t.destUf && t.destUf !== 'OUTROS' && !new RegExp('[\\s,/-]' + t.destUf + '\\s*$', 'i').test(t.destination || '') ? '/' + t.destUf : '';
   function companyInitials(name = company.name) {
     const w = String(name).trim().split(/\s+/).filter(x => !/^(de|da|do|das|dos|e|ltda\.?|s\.?a\.?|me|eireli)$/i.test(x));
     return ((w[0] || 'F')[0] + (w[1] ? w[1][0] : (w[0] || 'X')[1] || '')).toUpperCase();
@@ -1399,6 +1402,14 @@
   const byCode = code => trucks.find(t => t.trackingCode.toLowerCase() === String(code).trim().toLowerCase());
   const plateKey = p => String(p).toUpperCase().replace(/[^A-Z0-9]/g, '');
   const byPlate = plate => trucks.find(t => plateKey(t.plate) === plateKey(plate));
+  // telefone: guarda só os dígitos; no WhatsApp, número brasileiro sem DDI ganha o 55
+  const phoneDigits = v => String(v || '').replace(/\D/g, '');
+  const phoneOk = v => { const d = phoneDigits(v); return !d || (d.length >= 10 && d.length <= 13); };
+  const waNumber = v => { const d = phoneDigits(v); return d.length === 10 || d.length === 11 ? '55' + d : d; };
+  const waLink = (phone, text) => `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`;
+  const fmtPhone = v => { const d = phoneDigits(v).replace(/^55(?=\d{10,11}$)/, ''); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : d; };
+  const appUrl = () => location.href.split(/[?#]/)[0];
+  const driverAccessText = t => `Olá, ${t.driver}! Seu acesso ao app do motorista do Frota360:\n${appUrl()}\n\nEntre como Motorista com:\nPlaca: ${t.plate}\nPIN: ${driverPin(t)}\n\nNa viagem, toque em "Ligar GPS".`;
   const driverPin = t => t.trackingCode.replace(/\D/g, '').slice(-4);   // PIN do motorista = 4 últimos dígitos do código
   saveTrucks(); saveAlerts(); saveCompany();
 
@@ -1806,7 +1817,7 @@
           <div class="status ${live.status} js-status">${STATUS[live.status].label}</div>
         </div>
         <div class="truck-route">${esc(originText(t))} → <b>${esc(t.client)}</b> · ${esc(t.destination)}${esc(ufSuffix(t))}</div>
-        <div class="truck-info">Motorista: <b>${esc(t.driver)}</b> · <span class="js-speed">${speedNow(t)}</span> km/h</div>
+        <div class="truck-info">Motorista: <b>${esc(t.driver)}</b> · <span class="js-speed">${speedNow(t)}</span> km/h${t.invoice ? ` · ${esc(t.invoice)}` : ''}</div>
         <div class="ticket-divider"></div>
         <div class="progress-row"><span class="js-pct">${pct}%</span><span class="js-eta ${late ? 'late-note' : ''}">${esc(etaText(t, live))}${late ? ' · atraso' : ''}</span></div>
         <div class="progress"><div class="js-progress" style="width:${pct}%"></div></div>
@@ -1830,11 +1841,12 @@
         </div>
         <div class="truck-route">${esc(originText(t))} → <b>${esc(t.client)}</b> · ${esc(t.destination)}${esc(ufSuffix(t))}</div>
         <div class="truck-info">
-          Motorista: <b>${esc(t.driver)}</b> · <span class="js-speed">${speedNow(t)}</span> km/h<br/>
+          Motorista: <b>${esc(t.driver)}</b>${t.driverPhone ? ` · ${esc(fmtPhone(t.driverPhone))}` : ''} · <span class="js-speed">${speedNow(t)}</span> km/h<br/>
+          ${t.invoice ? `Nota/pedido: <b>${esc(t.invoice)}</b><br/>` : ''}${t.clientPhone ? `Recebedor: <b>${esc(fmtPhone(t.clientPhone))}</b><br/>` : ''}
           Prazo: <b>${t.deadline ? fmtClock(t.deadline) : 'sem prazo'}</b><br/>
           Rastreio: <b style="font-family:var(--font-mono)">${esc(t.trackingCode)}</b><br/>
           App do motorista: placa + PIN <span class="pin-tag">${esc(driverPin(t))}</span><br/>
-          Posição: <b>${gpsLive(t) ? '📍 GPS real do celular' : 'simulada'}</b>
+          Posição: <b>${gpsLive(t) ? '📍 GPS real do celular' : t.liveOnly ? 'aguardando GPS do motorista' : 'simulada'}</b>
           ${t.receivedBy ? `<br/>Recebido por: <b>${esc(t.receivedBy)}</b>` : ''}
         </div>
         ${t.paused ? `<div class="pause-note">⏸ ${esc(t.paused.reason)} · desde ${fmtClock(t.paused.since)}</div>` : ''}
@@ -1854,6 +1866,7 @@
             ? `<button type="button" class="mini-btn ok" data-action="maint" data-id="${t.id}">✓ Liberar veículo</button>`
             : `<button type="button" class="mini-btn danger" data-action="maint" data-id="${t.id}">🔧 Manutenção</button>`}
           <button type="button" class="mini-btn" data-action="link" data-id="${t.id}">🔗 Link do cliente</button>
+          ${t.driverPhone ? `<a class="mini-btn wa-mini" href="${esc(waLink(t.driverPhone, driverAccessText(t)))}" target="_blank" rel="noopener">💬 Acesso pro motorista</a>` : ''}
           <button type="button" class="mini-btn" data-action="edit" data-id="${t.id}">✎ Editar</button>
           <button type="button" class="mini-btn danger wide" data-action="delete" data-id="${t.id}">🗑 Remover veículo</button>
         </div>
@@ -1922,7 +1935,7 @@
     const pillTxt = t.maintenance ? '🔧 Em verificação' : (t.arrivedAt && t.etapa < ETAPA_ENTREGUE) ? 'No cliente · descarregando' : (t.paused ? '⏸ Parada · ' + t.paused.reason : ETAPAS[t.etapa]);
     const arrival = live.status === 'delivered' ? fmtClock(t.deliveredAt) : (live.arrivalTs ? fmtClock(live.arrivalTs) : 'A definir');
     box.innerHTML = `
-      <div class="client-badge">📦 ${esc(t.trackingCode)}</div>
+      <div class="client-badge">📦 ${esc(t.trackingCode)}${t.invoice ? ` · ${esc(t.invoice)}` : ''}</div>
       <div class="client-hero">
         <div class="client-hero-eyebrow">${clientEyebrow(t, live)}</div>
         <div class="client-hero-route">${esc(t.origin)} <span class="arrow">→</span> ${esc(t.destination)}</div>
@@ -2143,10 +2156,13 @@
         <div class="form-grid">
           <div class="field"><label for="v-nome">Veículo (modelo)</label><input id="v-nome" value="${v('name')}" placeholder="Ex: Scania R450" maxlength="40"></div>
           <div class="field"><label for="v-placa">Placa</label><input id="v-placa" value="${v('plate')}" placeholder="Ex: ABC1D23" maxlength="8" style="text-transform:uppercase;font-family:var(--font-mono)"></div>
-          <div class="field full"><label for="v-motorista">Motorista</label><input id="v-motorista" value="${v('driver')}" placeholder="Ex: João Pereira" maxlength="50"></div>
+          <div class="field"><label for="v-motorista">Motorista</label><input id="v-motorista" value="${v('driver')}" placeholder="Ex: João Pereira" maxlength="50"></div>
+          <div class="field"><label for="v-tel-motorista">WhatsApp do motorista <span class="opt">(opcional)</span></label><input id="v-tel-motorista" type="tel" inputmode="tel" value="${esc(t ? fmtPhone(t.driverPhone) : '')}" placeholder="(51) 99999-9999" maxlength="20"></div>
           <div class="field full"><label for="v-unidade">Sai de (unidade da ${esc(company.name)})</label><select id="v-unidade">${company.units.map(u => `<option value="${esc(u.id)}" ${(t ? t.unitId : company.units[0].id) === u.id ? 'selected' : ''}>${esc(unitName(u))}</option>`).join('')}</select></div>
           <div class="field"><label for="v-cliente">Cliente</label><input id="v-cliente" value="${v('client')}" placeholder="Ex: Atacadão Litoral" maxlength="50"></div>
           <div class="field"><label for="v-destino">Cidade do cliente</label><input id="v-destino" value="${v('destination')}" placeholder="Ex: Itajaí, SC" maxlength="60"><div class="hint" id="hint-destino"></div></div>
+          <div class="field"><label for="v-tel-cliente">WhatsApp do recebedor <span class="opt">(opcional)</span></label><input id="v-tel-cliente" type="tel" inputmode="tel" value="${esc(t ? fmtPhone(t.clientPhone) : '')}" placeholder="(47) 99999-9999" maxlength="20"></div>
+          <div class="field"><label for="v-nota">Nº da nota fiscal ou pedido <span class="opt">(opcional)</span></label><input id="v-nota" value="${v('invoice')}" placeholder="Ex: NF 12345" maxlength="30"></div>
           <div class="field"><label for="v-speed">Velocidade média (km/h)</label><input id="v-speed" type="number" min="20" max="120" value="${t ? t.speed : 70}"></div>
           <div class="field"><label for="v-deadline">Prazo de entrega</label><input id="v-deadline" type="datetime-local" value="${toLocalInput(t ? t.deadline : Date.now() + 8 * 3600e3)}"></div>
           ${t ? '' : `<div class="field full"><label for="v-etapa">Etapa inicial</label><select id="v-etapa">${ETAPAS.slice(0, 4).map((l, i) => `<option value="${i}" ${i === (EMPRESA ? 0 : ETAPA_TRANSITO) ? 'selected' : ''}>${l}${!EMPRESA && i === ETAPA_TRANSITO ? ' (já sai rodando)' : ''}</option>`).join('')}</select></div>`}
@@ -2194,7 +2210,8 @@
     const errBox = $('#form-error'), btn = $('#v-save');
     const val = k => $('#' + k).value.trim();
     const parseCoords = s => { const p = s.split(',').map(x => parseFloat(x.trim())); return p.length === 2 && p.every(Number.isFinite) && Math.abs(p[0]) <= 90 && Math.abs(p[1]) <= 180 ? p : null; };
-    const data = { name: val('v-nome'), plate: val('v-placa').toUpperCase(), driver: val('v-motorista'), unitId: val('v-unidade'), client: val('v-cliente'), destination: val('v-destino'), speed: Number(val('v-speed')) };
+    const data = { name: val('v-nome'), plate: val('v-placa').toUpperCase(), driver: val('v-motorista'), unitId: val('v-unidade'), client: val('v-cliente'), destination: val('v-destino'), speed: Number(val('v-speed')),
+      driverPhone: phoneDigits(val('v-tel-motorista')), clientPhone: phoneDigits(val('v-tel-cliente')), invoice: val('v-nota') };
     const unit = company.units.find(u => u.id === data.unitId) || company.units[0];
     data.unitId = unit.id; data.origin = unit.city;
     const dl = val('v-deadline'); data.deadline = dl ? new Date(dl).getTime() : null;
@@ -2206,7 +2223,9 @@
     if (!PLATE_RE.test(data.plate)) bad('v-placa', 'Placa inválida — use ABC-1234 ou ABC1D23.');
     else if (trucks.some(t => t.id !== id && t.plate.replace('-', '') === data.plate.replace('-', ''))) bad('v-placa', 'Já existe um veículo com essa placa.');
     if (!data.driver) bad('v-motorista', 'Informe o motorista.');
+    if (!phoneOk(data.driverPhone)) bad('v-tel-motorista', 'WhatsApp do motorista inválido. Use DDD + número, ex: (51) 99999-9999.');
     if (!data.client) bad('v-cliente', 'Informe o nome do cliente.');
+    if (!phoneOk(data.clientPhone)) bad('v-tel-cliente', 'WhatsApp do recebedor inválido. Use DDD + número, ex: (47) 99999-9999.');
     if (!data.destination) bad('v-destino', 'Informe a cidade do cliente.');
     if (!(data.speed >= 20 && data.speed <= 120)) bad('v-speed', 'Velocidade média deve ficar entre 20 e 120 km/h.');
     const showErrors = () => { errBox.hidden = !errors.length; errBox.innerHTML = errors.map(esc).join('<br>'); };
@@ -2231,7 +2250,8 @@
       const t = byId(id); if (!t) return closeModal();
       const routeChanged = t.unitId !== data.unitId || t.originCoord.join() !== oc.join() || t.destCoord.join() !== dc.join();
       mutate(t, () => {
-        Object.assign(t, { name: data.name, plate: data.plate, driver: data.driver, unitId: data.unitId, origin: data.origin, client: data.client, destination: data.destination, speed: data.speed, destUf: ufOf(dc) });
+        Object.assign(t, { name: data.name, plate: data.plate, driver: data.driver, unitId: data.unitId, origin: data.origin, client: data.client, destination: data.destination, speed: data.speed, destUf: ufOf(dc),
+          driverPhone: data.driverPhone, clientPhone: data.clientPhone, invoice: data.invoice });
         if (t.deadline !== data.deadline) t.delayAlerted = false;
         t.deadline = data.deadline;
         if (routeChanged) {
@@ -2319,7 +2339,7 @@
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-2' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-3' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
@@ -2430,7 +2450,7 @@
       dc: t.destCoord.map(r5), oc: t.originCoord.map(r5), ut: u.type || 'filial', uc: u.city || t.origin, co: companyNameOf(t),
       e: t.etapa, pr: Math.round(live.progress * 1e4) / 1e4, ts: now, x: multOf(t), pa: t.paused ? t.paused.reason : null, ps: t.paused ? t.paused.since : null,
       mt: t.maintenance ? 1 : 0, da: t.deliveredAt, aa: t.arrivedAt, dl: t.deadline, rb: t.receivedBy,
-      lv: t.live ? t.live.topic : undefined, lo: t.liveOnly ? 1 : undefined };
+      lv: t.live ? t.live.topic : undefined, lo: t.liveOnly ? 1 : undefined, nf: t.invoice || undefined };
   }
   function truckFromSnapshot(d) {
     if (!d || d.v !== 1 || !Array.isArray(d.oc) || !Array.isArray(d.dc) || !d.c) return null;
@@ -2439,7 +2459,7 @@
       etapa: d.e, trackingCode: d.c, progressBase: d.pr, segmentStart: null,
       paused: d.pa ? { reason: d.pa, since: d.ps || d.ts, alerted: true } : null, maintenance: !!d.mt,
       deliveredAt: d.da || null, arrivedAt: d.aa || null, deadline: d.dl || null, receivedBy: d.rb || null,
-      roaded: false, delayAlerted: true, leftOrigin: d.pr > 0.05, inFence: d.e === ETAPA_ENTREGUE, route: [d.oc, d.dc] };
+      invoice: d.nf || '', roaded: false, delayAlerted: true, leftOrigin: d.pr > 0.05, inFence: d.e === ETAPA_ENTREGUE, route: [d.oc, d.dc] };
     if (d.lv) { t.live = { topic: d.lv }; t.liveOnly = true; }   // viagem ao vivo: a posição vem do celular do motorista
     else if (isMoving(t)) t.segmentStart = d.ts;   // continua andando a partir do momento em que o link foi gerado
     return t;
@@ -2451,6 +2471,8 @@
     if (typeof qrcode !== 'function') return null;
     try { const q = qrcode(0, 'L'); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); } catch { return null; }
   }
+  const shareText = t => t.liveOnly && t.unitId === 'u-quick' ? 'Acompanhe minha chegada ao vivo pelo Frota360:'
+    : `Olá, ${t.client}! Acompanhe ao vivo a sua carga${t.invoice ? ' (' + t.invoice + ')' : ''} pelo Frota360:`;
   function copyTrackingLink(id) {
     const t = byId(id); if (!t) return;
     const url = trackingUrl(t);
@@ -2467,7 +2489,7 @@
           ${local ? `<div class="share-note warn">⚠ O app está aberto direto do computador (file://). Pra abrir o link ou o QR Code no celular, publique o arquivo na internet, por exemplo no GitHub Pages.</div>` : ''}
         </div>
       </div>
-      <div class="modal-actions"><a class="wa-btn" href="https://wa.me/?text=${encodeURIComponent('Acompanhe ao vivo pelo Frota360: ' + url)}" target="_blank" rel="noopener">WhatsApp</a><button type="button" class="btn-ghost" data-close>Fechar</button></div>`);
+      <div class="modal-actions"><a class="wa-btn" href="${esc(t.clientPhone ? waLink(t.clientPhone, shareText(t) + ' ' + url) : 'https://wa.me/?text=' + encodeURIComponent(shareText(t) + ' ' + url))}" target="_blank" rel="noopener">${t.clientPhone ? 'WhatsApp pra ' + esc(fmtPhone(t.clientPhone)) : 'WhatsApp'}</a><button type="button" class="btn-ghost" data-close>Fechar</button></div>`);
     $('#share-copy').onclick = async () => {
       try { await navigator.clipboard.writeText(url); toast('Link de rastreio copiado', 'Envie para o cliente acompanhar a carga ao vivo.'); }
       catch { const inp = $('#share-url'); inp.focus(); inp.select(); toast('Selecionei o link', 'Use Ctrl+C para copiar.'); }
@@ -2533,7 +2555,8 @@
   }
   async function shareTrip(t) {
     const url = trackingUrl(t);
-    const text = `Acompanhe minha chegada ao vivo pelo Frota360:`;
+    const text = shareText(t);
+    if (t.clientPhone) { window.open(waLink(t.clientPhone, text + ' ' + url), '_blank', 'noopener'); return; }   // tem o número: vai direto pra conversa
     if (navigator.share) { try { await navigator.share({ title: 'Frota360', text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
     copyTrackingLink(t.id);
   }
@@ -2549,7 +2572,8 @@
           <div class="field"><label for="qt-driver">Seu nome</label><input id="qt-driver" maxlength="50" value="${esc(rem.driver || '')}" placeholder="Ex: Lucca"></div>
           <div class="field"><label for="qt-plate">Placa do veículo</label><input id="qt-plate" maxlength="8" value="${esc(rem.plate || '')}" placeholder="ABC1D23" style="text-transform:uppercase;font-family:var(--font-mono)"></div>
           <div class="field full"><label for="qt-name">Veículo</label><input id="qt-name" maxlength="40" value="${esc(rem.name || 'Meu carro')}"></div>
-          <div class="field full"><label for="qt-client">Quem vai acompanhar</label><input id="qt-client" maxlength="50" placeholder="Ex: Ana"></div>
+          <div class="field"><label for="qt-client">Quem vai acompanhar</label><input id="qt-client" maxlength="50" placeholder="Ex: Ana"></div>
+          <div class="field"><label for="qt-phone">WhatsApp dela/dele <span class="opt">(opcional)</span></label><input id="qt-phone" type="tel" inputmode="tel" maxlength="20" placeholder="(51) 99999-9999"></div>
           <div class="field full"><label for="qt-addr">Endereço de destino</label><input id="qt-addr" maxlength="140" placeholder="Rua, número, bairro, cidade" autocomplete="street-address"><div class="qt-found" id="qt-found"></div></div>
         </div>
         ${!EMPRESA && trucks.some(t => t.unitId !== 'u-quick') ? `<label class="lg-remember" style="margin-top:14px"><input type="checkbox" id="qt-clean" checked><span class="lg-check">${ICONS.check}</span>Começar do zero: remover os veículos e as filiais de exemplo</label>` : ''}
@@ -2571,12 +2595,13 @@
       e.preventDefault();
       const err = $('#qt-error'), btn = $('#qt-save');
       const v = id => $('#' + id).value.trim();
-      const data = { driver: v('qt-driver'), plate: v('qt-plate').toUpperCase(), name: v('qt-name') || 'Meu carro', client: v('qt-client'), addr: v('qt-addr') };
+      const data = { driver: v('qt-driver'), plate: v('qt-plate').toUpperCase(), name: v('qt-name') || 'Meu carro', client: v('qt-client'), addr: v('qt-addr'), phone: phoneDigits(v('qt-phone')) };
       const fail = m => { err.hidden = false; err.textContent = m; btn.disabled = false; btn.textContent = 'Criar viagem'; };
       if (!data.driver) return fail('Informe o seu nome.');
       if (!PLATE_RE.test(data.plate)) return fail('Placa inválida. Use ABC-1234 ou ABC1D23.');
       if (trucks.some(t => plateKey(t.plate) === plateKey(data.plate) && t.unitId !== 'u-quick')) return fail('Essa placa já é de um veículo da frota.');
       if (!data.client) return fail('Informe quem vai acompanhar.');
+      if (!phoneOk(data.phone)) return fail('WhatsApp inválido. Use DDD + número, ex: (51) 99999-9999.');
       if (!data.addr) return fail('Informe o endereço de destino.');
       btn.disabled = true; btn.textContent = 'Pegando sua localização…';
       let oc; try { oc = await getHere(); } catch (x) { return fail(x.message); }
@@ -2599,7 +2624,7 @@
       let code; do { code = 'FROTA360-' + randId(6).toUpperCase(); } while (byCode(code));
       const now = Date.now();
       const t = normalizeTruck({ id: now, name: data.name, driver: data.driver, plate: data.plate, speed: 40, unitId: 'u-quick', origin: 'Ponto de partida',
-        client: data.client, destination: found.label.split(',')[0], destUf: ufOf(dc), etapa: ETAPA_TRANSITO, trackingCode: code, deadline: null,
+        client: data.client, clientPhone: data.phone, destination: found.label.split(',')[0], destUf: ufOf(dc), etapa: ETAPA_TRANSITO, trackingCode: code, deadline: null,
         progressBase: 0, segmentStart: null, paused: null, maintenance: false, roaded: false, deliveredAt: null, delayAlerted: false,
         arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, liveOnly: true, live: { topic: 'frota360-' + randId(20) },
         originCoord: oc, destCoord: dc, route: [oc, dc] });
