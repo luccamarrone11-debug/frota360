@@ -919,7 +919,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v23.12-5</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-1</b></div>
       </div>
     </section>
   </div>
@@ -1049,6 +1049,11 @@
   <script src="https://unpkg.com/qrcode-generator@1.4.4/qrcode.js"></script>
   <script>
   'use strict';
+  // 'demo' = com veículos de exemplo, para apresentar. 'empresa' = zerado, para entregar a um cliente.
+  const EDITION = 'demo';
+  const EMPRESA = EDITION === 'empresa';
+  // cada edição guarda os dados com um prefixo próprio, então uma nunca mexe na outra no mesmo navegador
+  const K = name => 'frota360_' + (EMPRESA ? 'emp_' : '') + name;
   /* =====================================================================
      Frota360 — protótipo navegável, sem backend.
      Dados ficam no localStorage do navegador; a sessão fica no sessionStorage.
@@ -1070,11 +1075,11 @@
     remove(key) { try { localStorage.removeItem(key); } catch {} }
   };
   const session = {
-    get() { try { return JSON.parse(sessionStorage.getItem('frota360_session') || 'null'); } catch { return null; } },
-    set(v) { try { sessionStorage.setItem('frota360_session', JSON.stringify(v)); } catch {} },
-    clear() { try { sessionStorage.removeItem('frota360_session'); } catch {} }
+    get() { try { return JSON.parse(sessionStorage.getItem(K('session')) || 'null'); } catch { return null; } },
+    set(v) { try { sessionStorage.setItem(K('session'), JSON.stringify(v)); } catch {} },
+    clear() { try { sessionStorage.removeItem(K('session')); } catch {} }
   };
-  const KEYS = { trucks: 'frota360_trucks_v8', alerts: 'frota360_alerts_v8', settings: 'frota360_settings_v7', sim: 'frota360_sim_v7', company: 'frota360_company_v8' };
+  const KEYS = { trucks: K('trucks_v8'), alerts: K('alerts_v8'), settings: K('settings_v7'), sim: K('sim_v7'), company: K('company_v8') };
 
   function fmtClock(ts) {
     if (ts == null) return '—';
@@ -1221,7 +1226,7 @@
   const UNLOAD_MIN = 15;    // sem confirmação do motorista, a entrega é dada como feita após 15 min no cliente
 
   // Simulação: 1x = tempo real. 10x/60x aceleram o relógio para apresentar ao vivo.
-  const sim = { mult: [1, 10, 60].includes(storage.get(KEYS.sim, 1)) ? storage.get(KEYS.sim, 1) : 1 };
+  const sim = { mult: !EMPRESA && [1, 10, 60].includes(storage.get(KEYS.sim, 1)) ? storage.get(KEYS.sim, 1) : 1 };   // na empresa não existe simulação
   // com GPS real o relógio é sempre o de verdade; carga aberta por link usa o ritmo de quem gerou o link
   const multOf = t => (t.gps && t.gps.on) ? 1 : (t.simMult || sim.mult);
 
@@ -1287,7 +1292,7 @@
 
   function speedNow(t, now = Date.now()) {
     if (gpsLive(t)) return now - (t.gps.ts || 0) > 30000 ? 0 : Math.round(t.gps.kmh || 0);
-    if (!isMoving(t)) return 0;
+    if (!isMoving(t) || t.liveOnly) return 0;   // viagem real sem GPS: não inventa velocidade
     return Math.max(1, Math.round(t.speed + Math.sin(now / 5000 + t.id) * 3)); // leve oscilação = sensação de "ao vivo"
   }
   function onTime(t, live, now = Date.now()) {
@@ -1357,10 +1362,11 @@
     return t && typeof t.id === 'number' && Array.isArray(t.route) && t.route.length > 1 && Array.isArray(t.originCoord) && Array.isArray(t.destCoord) && typeof t.etapa === 'number';
   }
   let trucks = storage.get(KEYS.trucks, null);
-  if (!Array.isArray(trucks) || !trucks.every(isValidTruck)) trucks = defaultTrucks();
+  if (!Array.isArray(trucks) || !trucks.every(isValidTruck)) trucks = EMPRESA ? [] : defaultTrucks();
   let company = storage.get(KEYS.company, null);
-  if (!company || !Array.isArray(company.units) || !company.units.length) company = defaultCompany();
-  if (!trucks.every(t => company.units.some(u => u.id === t.unitId))) trucks = defaultTrucks();
+  if (!company || !Array.isArray(company.units) || (!EMPRESA && !company.units.length)) company = EMPRESA ? { name: '', units: [] } : defaultCompany();
+  if (!trucks.every(t => company.units.some(u => u.id === t.unitId))) trucks = EMPRESA ? trucks.filter(t => company.units.some(u => u.id === t.unitId)) : defaultTrucks();
+  const companyReady = () => !!(company.name && company.units.length);
   trucks.forEach(normalizeTruck);
   function normalizeTruck(t) {
     if (!t.destUf) t.destUf = ufOf(t.destCoord);
@@ -1373,7 +1379,7 @@
     return t;
   }
   let alerts = storage.get(KEYS.alerts, null);
-  if (!Array.isArray(alerts)) alerts = defaultAlerts();
+  if (!Array.isArray(alerts)) alerts = EMPRESA ? [] : defaultAlerts();
   let settings = { ...defaultSettings(), ...storage.get(KEYS.settings, {}) };
 
   const saveTrucks = () => storage.set(KEYS.trucks, trucks);
@@ -1571,7 +1577,8 @@
       case 'maintenance': return 'Em manutenção';
       case 'stopped': return 'Parado · ' + fmtDuration(live.etaMin);
       case 'arrived': return 'No cliente desde ' + fmtClock(t.arrivedAt);
-      default: return live.progress >= 0.995 ? 'Chegando' : fmtDuration(live.etaMin);
+      default: if (t.liveOnly && !gpsLive(t)) return 'Aguardando GPS do motorista';
+        return live.progress >= 0.995 ? 'Chegando' : fmtDuration(live.etaMin);
     }
   }
 
@@ -1988,9 +1995,9 @@
   function isLeader() {
     const now = Date.now();
     try {
-      const cur = JSON.parse(localStorage.getItem('frota360_leader') || 'null');
+      const cur = JSON.parse(localStorage.getItem(K('leader')) || 'null');
       if (cur && cur.id !== TAB_ID && now - cur.ts < 3000) return false;
-      localStorage.setItem('frota360_leader', JSON.stringify({ id: TAB_ID, ts: now }));
+      localStorage.setItem(K('leader'), JSON.stringify({ id: TAB_ID, ts: now }));
     } catch {}
     return true;
   }
@@ -2101,7 +2108,9 @@
     modalOnClose = onClose || null;
     const first = $('#modal-card input, #modal-card select, #modal-card button'); if (first) setTimeout(() => first.focus(), 50);
   }
-  function closeModal() { $('#modal').hidden = true; $('#modal-card').innerHTML = ''; if (modalOnClose) modalOnClose(); modalOnClose = null; }
+  let modalLocked = false;   // o primeiro acesso não fecha por fora (clique fora ou Esc)
+  function closeModal(force) {
+    if (modalLocked && force !== true) return; $('#modal').hidden = true; $('#modal-card').innerHTML = ''; if (modalOnClose) modalOnClose(); modalOnClose = null; }
   $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
   function confirmModal({ title, text, confirmLabel = 'Confirmar', danger = false, onConfirm }) {
@@ -2140,7 +2149,7 @@
           <div class="field"><label for="v-destino">Cidade do cliente</label><input id="v-destino" value="${v('destination')}" placeholder="Ex: Itajaí, SC" maxlength="60"><div class="hint" id="hint-destino"></div></div>
           <div class="field"><label for="v-speed">Velocidade média (km/h)</label><input id="v-speed" type="number" min="20" max="120" value="${t ? t.speed : 70}"></div>
           <div class="field"><label for="v-deadline">Prazo de entrega</label><input id="v-deadline" type="datetime-local" value="${toLocalInput(t ? t.deadline : Date.now() + 8 * 3600e3)}"></div>
-          ${t ? '' : `<div class="field full"><label for="v-etapa">Etapa inicial</label><select id="v-etapa">${ETAPAS.slice(0, 4).map((l, i) => `<option value="${i}" ${i === ETAPA_TRANSITO ? 'selected' : ''}>${l}${i === ETAPA_TRANSITO ? ' (já sai rodando)' : ''}</option>`).join('')}</select></div>`}
+          ${t ? '' : `<div class="field full"><label for="v-etapa">Etapa inicial</label><select id="v-etapa">${ETAPAS.slice(0, 4).map((l, i) => `<option value="${i}" ${i === (EMPRESA ? 0 : ETAPA_TRANSITO) ? 'selected' : ''}>${l}${!EMPRESA && i === ETAPA_TRANSITO ? ' (já sai rodando)' : ''}</option>`).join('')}</select></div>`}
         </div>
         <details class="adv">
           <summary>Ajustar coordenadas manualmente (opcional)</summary>
@@ -2241,7 +2250,7 @@
 
     const etapa = Number($('#v-etapa').value);
     const t = { id: Date.now(), ...data, etapa, trackingCode: uniqueTrackingCode(), progressBase: 0, segmentStart: null, paused: null, maintenance: false,
-      roaded: false, deliveredAt: null, delayAlerted: false, arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, originCoord: oc, destCoord: dc, destUf: ufOf(dc), route: [oc, dc] };
+      roaded: false, deliveredAt: null, delayAlerted: false, arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, liveOnly: EMPRESA, originCoord: oc, destCoord: dc, destUf: ufOf(dc), route: [oc, dc] };
     resumeIfMoving(t, Date.now());
     trucks.push(t);
     addAlert({ title: 'Veículo cadastrado', desc: `${t.name} (${t.plate}) · ${originText(t)} → ${t.client} (${t.destination}). Código do cliente: ${t.trackingCode}.`, truck: t });
@@ -2310,11 +2319,57 @@
     }
     draw();
   }
-  const APP_VERSION = 'v23.12-5';
+  const APP_VERSION = 'v29.12-1' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
     if (p) p.textContent = role === 'transportadora' ? company.name : 'Sua carga, sempre visível.';
+  }
+
+  // ---------------- Primeiro acesso (edição empresa) ----------------
+  function openOnboarding() {
+    modalLocked = true;
+    openModal(`
+      <div class="modal-title">Bem-vindo ao Frota360 👋</div>
+      <div class="modal-sub">Vamos configurar a sua transportadora. Leva menos de um minuto, e dá pra mudar depois em <b>Frota → Empresa e filiais</b>.</div>
+      <form id="ob-form" novalidate>
+        <div class="field"><label for="ob-name">Nome da transportadora</label><input id="ob-name" maxlength="40" placeholder="Ex: Transportes Silva" autocomplete="organization"></div>
+        <div class="field"><label for="ob-city">Cidade da matriz</label><input id="ob-city" maxlength="60" placeholder="Ex: Porto Alegre, RS"><div class="hint" id="ob-hint">Também dá pra usar a sua localização atual.</div>
+          <button type="button" class="mini-btn here-btn" id="ob-here">📍 Usar minha localização</button></div>
+        <div class="form-error" id="ob-error" hidden></div>
+        <div class="modal-actions"><button type="button" class="btn-ghost" id="ob-logout">Sair</button><button type="submit" class="btn-primary" id="ob-save">Começar a usar</button></div>
+      </form>`);
+    let coord = null;
+    const hint = (cls, msg) => { const h = $('#ob-hint'); h.className = 'hint ' + cls; h.textContent = msg; };
+    $('#ob-city').addEventListener('input', () => { coord = null; });
+    $('#ob-city').addEventListener('change', async () => {
+      const q = $('#ob-city').value.trim(); if (!q) return;
+      hint('', 'Procurando a cidade…');
+      try { const r = await geocode(q); if (r) { coord = r.coord; hint('ok', '📍 ' + r.label); } else hint('bad', 'Não achei essa cidade. Inclua o estado (ex: "Chapecó, SC").'); }
+      catch { hint('bad', 'Sem conexão para buscar a cidade agora.'); }
+    });
+    $('#ob-here').addEventListener('click', async () => {
+      hint('', 'Pegando a localização…');
+      try { coord = await getHere(); hint('ok', '📍 Localização da matriz definida.'); if (!$('#ob-city').value.trim()) $('#ob-city').value = 'Matriz'; }
+      catch (e) { hint('bad', e.message); }
+    });
+    $('#ob-logout').addEventListener('click', () => { modalLocked = false; logout(); });
+    $('#ob-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const err = $('#ob-error'), btn = $('#ob-save'), name = $('#ob-name').value.trim(), city = $('#ob-city').value.trim();
+      const fail = m => { err.hidden = false; err.textContent = m; btn.disabled = false; btn.textContent = 'Começar a usar'; };
+      if (!name) return fail('Informe o nome da transportadora.');
+      if (!city) return fail('Informe a cidade da matriz.');
+      btn.disabled = true; btn.textContent = 'Configurando…';
+      if (!coord) { try { const r = await geocode(city); coord = r && r.coord; } catch {} }
+      if (!coord) return fail(`Não achei "${city}". Inclua o estado ou use a sua localização.`);
+      company = { name, units: [{ id: 'u1', type: 'matriz', city, coord }] };
+      saveCompany();
+      modalLocked = false; closeModal(true);
+      syncCompanyUI(); renderAll();
+      if (mapReady) map.setView(coord, 11);
+      toast('Empresa configurada', 'Agora cadastre o primeiro veículo na aba Frota.');
+    });
   }
 
   // ---------------- Ações da operação ----------------
@@ -2478,7 +2533,7 @@
 
   // ---------------- Viagem rápida (piloto real) ----------------
   function openQuickTrip() {
-    const rem = storage.get('frota360_quick', {}) || {};
+    const rem = storage.get(K('quick'), {}) || {};
     openModal(`
       <div class="modal-title">🚗 Viagem rápida</div>
       <div class="modal-sub">A viagem sai de onde você está agora. Depois é só mandar o link pra quem vai acompanhar a sua chegada.</div>
@@ -2490,7 +2545,7 @@
           <div class="field full"><label for="qt-client">Quem vai acompanhar</label><input id="qt-client" maxlength="50" placeholder="Ex: Ana"></div>
           <div class="field full"><label for="qt-addr">Endereço de destino</label><input id="qt-addr" maxlength="140" placeholder="Rua, número, bairro, cidade" autocomplete="street-address"><div class="qt-found" id="qt-found"></div></div>
         </div>
-        ${trucks.some(t => t.unitId !== 'u-quick') ? `<label class="lg-remember" style="margin-top:14px"><input type="checkbox" id="qt-clean" checked><span class="lg-check">${ICONS.check}</span>Começar do zero: remover os veículos e as filiais de exemplo</label>` : ''}
+        ${!EMPRESA && trucks.some(t => t.unitId !== 'u-quick') ? `<label class="lg-remember" style="margin-top:14px"><input type="checkbox" id="qt-clean" checked><span class="lg-check">${ICONS.check}</span>Começar do zero: remover os veículos e as filiais de exemplo</label>` : ''}
         <div class="form-error" id="qt-error" hidden></div>
         <div class="qt-note">A posição vai ser compartilhada pelo canal público ntfy.sh, com um código aleatório. Só quem tiver o link consegue acompanhar.</div>
         <div class="modal-actions"><button type="button" class="btn-ghost" data-close>Cancelar</button><button type="submit" class="btn-primary" id="qt-save">Criar viagem</button></div>
@@ -2542,7 +2597,7 @@
         arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, liveOnly: true, live: { topic: 'frota360-' + randId(20) },
         originCoord: oc, destCoord: dc, route: [oc, dc] });
       trucks.push(t); saveTrucks();
-      storage.set('frota360_quick', { driver: data.driver, plate: data.plate, name: data.name });
+      storage.set(K('quick'), { driver: data.driver, plate: data.plate, name: data.name });
       addAlert({ title: 'Viagem rápida criada', desc: `${t.name} (${t.plate}) → ${t.client}, em ${t.destination}.`, truck: t });
       await hydrateRoute(t);
       closeModal(); renderAll();
@@ -2812,6 +2867,8 @@
   }
 
   function resetDemo() {
+    if (EMPRESA) return confirmModal({ title: 'Apagar todos os dados?', text: 'Veículos, filiais, alertas e configurações salvos neste navegador serão apagados, e a empresa volta para o primeiro acesso. Não dá para desfazer.', confirmLabel: 'Apagar tudo', danger: true,
+      onConfirm: () => { [KEYS.trucks, KEYS.alerts, KEYS.company, KEYS.settings, KEYS.sim, K('quick')].forEach(k => storage.remove(k)); location.reload(); } });
     confirmModal({ title: 'Restaurar dados de demonstração?', text: 'Todos os veículos, alertas e preferências voltam ao estado inicial. Use antes de apresentar.', confirmLabel: 'Restaurar',
       onConfirm: () => { [KEYS.trucks, KEYS.alerts, KEYS.company, KEYS.settings, KEYS.sim].forEach(k => storage.remove(k)); location.reload(); } });
   }
@@ -2834,7 +2891,7 @@
 
   // ---------------- Login ----------------
   let loginRole = 'transportadora';
-  const LOGIN_KEY = 'frota360_login';   // e-mail / placa / código lembrados por perfil (nunca senha ou PIN)
+  const LOGIN_KEY = K('login');   // e-mail / placa / código lembrados por perfil (nunca senha ou PIN)
   const remembered = () => { const r = storage.get(LOGIN_KEY, null); return r && typeof r === 'object' ? r : {}; };
   const ROLE_COPY = {
     transportadora: 'Acompanhe toda a frota, os alertas e as entregas.',
@@ -2852,6 +2909,14 @@
 
   // a vitrine usa os dados reais da operação
   function renderLoginStage() {
+    if (EMPRESA) {   // sem números de exemplo: a vitrine fala do produto
+      $('#lg-hq-text').textContent = company.name ? companyInitials() : 'F3';
+      $('#lg-stats').innerHTML = `
+        <span class="lg-stat"><i></i>Frota ao vivo no mapa</span>
+        <span class="lg-stat"><i style="--c:#FF8A3D"></i>Alertas automáticos</span>
+        <span class="lg-stat"><i style="--c:#5B8CFF"></i>Link de rastreio pro cliente</span>`;
+      return;
+    }
     const m = computeMetrics();
     $('#lg-hq-text').textContent = companyInitials();
     const t = trucks.find(x => statusOf(x) === 'motion') || trucks[0];
@@ -2882,8 +2947,8 @@
       $('#login-btn-text').textContent = 'Entrar no app do motorista';
       const sample = trucks.find(t => t.etapa >= ETAPA_TRANSITO && t.etapa < ETAPA_ENTREGUE && !t.maintenance) || trucks[0];
       $('#login-hint').innerHTML = sample
-        ? `Versão piloto — experimente a placa <button type="button" class="code-btn" id="sample-code">${esc(sample.plate)}</button> com o PIN <b>${esc(driverPin(sample))}</b>.<br>O PIN de cada veículo aparece na aba Frota.`
-        : 'Versão piloto — peça a placa e o PIN para a central.';
+        ? EMPRESA ? 'Peça a placa e o PIN para a central da sua transportadora.' : `Versão piloto — experimente a placa <button type="button" class="code-btn" id="sample-code">${esc(sample.plate)}</button> com o PIN <b>${esc(driverPin(sample))}</b>.<br>O PIN de cada veículo aparece na aba Frota.`
+        : EMPRESA ? 'Peça a placa e o PIN para a central da sua transportadora.' : 'Versão piloto — peça a placa e o PIN para a central.';
       const sc = $('#sample-code'); if (sc) sc.onclick = () => { input.value = sample.plate; $('#input-pass').value = driverPin(sample); };
     } else if (r === 'cliente') {
       $('#label-user').textContent = 'Código de rastreio';
@@ -2892,8 +2957,8 @@
       $('#login-btn-text').textContent = 'Acompanhar minha carga';
       const sample = trucks.find(t => t.etapa >= ETAPA_TRANSITO && t.etapa < ETAPA_ENTREGUE && !t.maintenance) || trucks[0];
       $('#login-hint').innerHTML = sample
-        ? `Versão piloto — experimente o código <button type="button" class="code-btn" id="sample-code">${esc(sample.trackingCode)}</button><br>ou o link que a transportadora te enviar.`
-        : 'Versão piloto — peça o código de rastreio para a transportadora.';
+        ? EMPRESA ? 'Use o código ou o link que a transportadora te enviou.' : `Versão piloto — experimente o código <button type="button" class="code-btn" id="sample-code">${esc(sample.trackingCode)}</button><br>ou o link que a transportadora te enviar.`
+        : EMPRESA ? 'Use o código ou o link que a transportadora te enviou.' : 'Versão piloto — peça o código de rastreio para a transportadora.';
       const sc = $('#sample-code'); if (sc) sc.onclick = () => { input.value = sample.trackingCode; input.focus(); };
     } else {
       $('#label-user').textContent = 'E-mail corporativo';
@@ -2902,7 +2967,7 @@
       $('#label-pass').textContent = 'Senha';
       $('#input-pass').placeholder = 'Sua senha'; $('#input-pass').inputMode = 'text';
       $('#login-btn-text').textContent = 'Entrar como transportadora';
-      $('#login-hint').innerHTML = 'Versão piloto — <b>qualquer e-mail válido e senha</b> funcionam para entrar.';
+      $('#login-hint').innerHTML = EMPRESA ? 'Entre com o <b>e-mail e a senha da sua empresa</b>.' : 'Versão piloto — <b>qualquer e-mail válido e senha</b> funcionam para entrar.';
     }
     input.value = ''; $('#input-pass').value = '';
     // ícones dos campos, textos e dados lembrados deste perfil
@@ -3008,6 +3073,10 @@
     syncTopbar();
     renderAll();
     if (mapReady) setTimeout(() => { map.invalidateSize(); fitMap(); }, 350);
+    if (EMPRESA && role === 'transportadora') {
+      if (!companyReady()) setTimeout(openOnboarding, 450);
+      else if (!trucks.length && mapReady) setTimeout(() => map.setView(company.units[0].coord, 11), 400);
+    }
     const wantTV = new URLSearchParams(location.search).get('modo') === 'tv' || tvStored().on;
     if (role === 'transportadora' && wantTV) {
       if (tvAllowed()) setTimeout(() => enterTV(), 400);
@@ -3079,7 +3148,7 @@
   });
 
   // ---------------- Modo TV (sala de operações) ----------------
-  const TV_KEY = 'frota360_tv';
+  const TV_KEY = K('tv');
   const tv = { on: false, prevTheme: null, lastUpdate: Date.now(), wake: null, idleTimer: null, refitTimer: null };
   const tvStored = () => storage.get(TV_KEY, null) || {};
 
@@ -3222,6 +3291,15 @@
     syncBaseLayer(); restyleRoutes();
   }
   $$('.theme-btn').forEach(b => b.addEventListener('click', () => applyTheme(currentTheme() === 'dark' ? 'light' : 'dark')));
+
+  // ---------------- Edição empresa: some o que é só de demonstração ----------------
+  if (EMPRESA) {
+    $$('.sim-toggle').forEach(el => el.remove());
+    $('#btn-reset').textContent = '🗑 Apagar todos os dados';
+    const foot = $('.lg-foot'); if (foot) foot.innerHTML = `Os dados ficam salvos neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">${APP_VERSION}</b>`;
+  } else {
+    const fv = $('.lg-foot b'); if (fv) fv.textContent = APP_VERSION;
+  }
 
   // ---------------- Inicialização ----------------
   applyTheme(currentTheme());
