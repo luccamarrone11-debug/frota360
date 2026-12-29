@@ -526,6 +526,8 @@
     .unit-row select, .unit-row input { width:100%; background: var(--ink); border:1px solid var(--line); color: var(--text-1); border-radius:9px; padding:9px 10px; font-size:12.5px; }
     .unit-row input:disabled { opacity:.6; cursor:not-allowed; }
     .unit-row .mini-btn { padding:8px 0; }
+    .unit-row .unit-address { grid-column: 1 / -1; margin-top:-2px; }
+    .unit-row + .unit-row { border-top:1px dashed var(--line); padding-top:8px; }
     .unit-head { display:grid; grid-template-columns: 110px 1fr 120px 34px; gap:8px; font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:.5px; margin-top:14px; }
     .client-from { font-size:12px; color: var(--text-2); margin: -4px 0 14px; line-height:1.5; }
     .client-from b { color: var(--text-1); font-weight:600; }
@@ -921,7 +923,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-3</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-4</b></div>
       </div>
     </section>
   </div>
@@ -1671,12 +1673,12 @@
     const show = new Set(list.map(u => u.id));
     Object.keys(unitLayers).forEach(id => { if (!show.has(id)) { map.removeLayer(unitLayers[id]); delete unitLayers[id]; } });
     list.forEach(u => {
-      const key = [name, u.type, u.city, u.coord.join()].join('|');
+      const key = [name, u.type, u.city, u.address || '', u.coord.join()].join('|');
       let m = unitLayers[u.id];
       if (!m) m = unitLayers[u.id] = L.marker(u.coord, { zIndexOffset: u.type === 'matriz' ? 300 : 200, keyboard: false }).addTo(map);
       if (m._key !== key) {
         m.setLatLng(u.coord).setIcon(unitIcon(u, name)); m._key = key;
-        m.unbindTooltip().bindTooltip(`<b>${esc(name)}</b> · ${u.type === 'matriz' ? 'Matriz' : 'Filial'} ${esc(u.city)}`, { direction: 'top', className: 'truck-tip', offset: [0, -14], opacity: 1 });
+        m.unbindTooltip().bindTooltip(`<b>${esc(name)}</b> · ${u.type === 'matriz' ? 'Matriz' : 'Filial'} ${esc(u.city)}${u.address ? `<br>${esc(u.address)}` : ''}`, { direction: 'top', className: 'truck-tip', offset: [0, -14], opacity: 1 });
       }
     });
   }
@@ -1747,6 +1749,8 @@
   async function hydrateAll() { for (const t of trucks.filter(t => !t.roaded)) await hydrateRoute(t); }
 
   // ---------------- Geocodificação (cidade -> coordenadas) ----------------
+  const geocodeQuick = (q, ms = 6000) => Promise.race([geocode(q).catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
+  const fmtCep = v => { const d = String(v || '').replace(/\D/g, '').slice(0, 8); return d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; };
   async function geocode(query) {
     const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=br&accept-language=pt-BR&q=${encodeURIComponent(query)}`;
     const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
@@ -2290,6 +2294,7 @@
         <input data-k="coordText" class="unit-coords" value="${esc(u.coordText || '')}" placeholder="lat, lng (opcional)" aria-label="Coordenadas" ${used ? 'disabled' : ''}>
         <button type="button" class="mini-btn" data-here="${i}" title="Usar minha localização atual" ${used ? 'disabled' : ''}>📍</button>
         <button type="button" class="mini-btn danger" data-remove="${i}" title="${used ? 'Em uso: não pode remover' : 'Remover unidade'}" ${used ? 'disabled' : ''}>🗑</button>
+        <input data-k="address" class="unit-address" value="${esc(u.address || '')}" placeholder="Endereço: rua, número - bairro · CEP" aria-label="Endereço" maxlength="140">
       </div>`;
     }).join('');
     const draw = () => {
@@ -2313,7 +2318,7 @@
         try { const c = await getHere(); row.coordText = c.join(', '); if (!row.city.trim()) row.city = 'Minha localização'; draw(); }
         catch (err) { const box = $('#c-error'); box.hidden = false; box.textContent = err.message; }
       };
-      $('#c-add').onclick = () => { draft.push({ id: 'u' + Date.now(), type: 'filial', city: '', coordText: '', coord: null }); draw(); setTimeout(() => { const ins = $$('#unit-rows input[data-k="city"]'); ins[ins.length - 1]?.focus(); }, 60); };
+      $('#c-add').onclick = () => { draft.push({ id: 'u' + Date.now(), type: 'filial', city: '', address: '', coordText: '', coord: null }); draw(); setTimeout(() => { const ins = $$('#unit-rows input[data-k="city"]'); ins[ins.length - 1]?.focus(); }, 60); };
       $('#c-save').onclick = saveCompanyModal;
     };
     async function saveCompanyModal() {
@@ -2328,18 +2333,25 @@
         const orig = company.units.find(x => x.id === u.id);
         const typed = (u.coordText || '').split(',').map(x => parseFloat(x));
         if (typed.length === 2 && typed.every(Number.isFinite) && (!orig || u.coordText !== orig.coord.join(', '))) { u.coord = typed; continue; }
+        const addrChanged = (u.address || '').trim() && (!orig || (orig.address || '') !== u.address.trim()) && !inUse(u.id);
+        if (addrChanged) {
+          btn.textContent = 'Localizando endereços…';
+          const r = await geocodeQuick((u.address.split('·')[0]).replace(' - ', ', ') + ', ' + u.city.trim());
+          if (r) { u.coord = r.coord; continue; }
+        }
         if (orig && orig.city === u.city.trim() && orig.coord) { u.coord = orig.coord; continue; }
         let r = null; try { r = await geocode(u.city.trim()); } catch {}
         if (!r) return fail(`Não encontrei "${u.city}". Inclua o estado (ex: "Chapecó, SC") ou informe as coordenadas.`);
         u.coord = r.coord;
       }
-      company = { name, units: draft.map(({ id, type, city, coord }) => ({ id, type, city: city.trim(), coord })) };
+      if (EMPRESA && draft.some(u => !(u.address || '').trim())) return fail('Preencha o endereço de todas as unidades.');
+      company = { name, units: draft.map(({ id, type, city, address, coord }) => ({ id, type, city: city.trim(), address: (address || '').trim(), coord })) };
       saveCompany(); closeModal(); syncCompanyUI(); renderAll();
       toast('Empresa atualizada', `${company.name} · ${company.units.length} unidade${company.units.length > 1 ? 's' : ''}`);
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-3' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-4' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
@@ -2363,7 +2375,13 @@
         <div class="field"><label for="ob-name">Nome da transportadora</label><input id="ob-name" maxlength="40" placeholder="Ex: Transportes Silva" autocomplete="organization"></div>
         <div class="field"><label for="ob-uf">Estado da matriz</label><select id="ob-uf"><option value="">Escolha o estado</option>${ufs.map(u => `<option value="${u}">${esc(BR_UF[u])} (${u})</option>`).join('')}</select></div>
         <div class="field"><label for="ob-city">Cidade da matriz</label><select id="ob-city" disabled><option value="">Escolha o estado primeiro</option></select>
-          <div class="hint" id="ob-hint">Ou use a localização exata da matriz:</div>
+        </div>
+        <div class="field"><label for="ob-street">Endereço (rua e número)</label><input id="ob-street" maxlength="80" placeholder="Ex: Av. Assis Brasil, 1500" autocomplete="address-line1"></div>
+        <div class="form-grid">
+          <div class="field"><label for="ob-district">Bairro <span class="opt">(opcional)</span></label><input id="ob-district" maxlength="50" placeholder="Ex: Sarandi"></div>
+          <div class="field"><label for="ob-cep">CEP <span class="opt">(opcional)</span></label><input id="ob-cep" inputmode="numeric" maxlength="9" placeholder="00000-000" autocomplete="postal-code"></div>
+        </div>
+        <div class="field"><div class="hint" id="ob-hint">Se estiver na matriz agora, dá pra marcar o ponto exato no mapa:</div>
           <button type="button" class="mini-btn here-btn" id="ob-here">📍 Usar minha localização</button></div>
         <div class="form-error" id="ob-error" hidden></div>
         <div class="modal-actions"><button type="button" class="btn-ghost" id="ob-logout">Sair</button><button type="submit" class="btn-primary" id="ob-save">Começar a usar</button></div>
@@ -2378,24 +2396,36 @@
     });
     $('#ob-here').addEventListener('click', async () => {
       hint('', 'Pegando a localização…');
-      try { here = await getHere(); hint('ok', '📍 Localização exata da matriz definida. Escolha também o estado e a cidade.'); }
+      try { here = await getHere(); hint('ok', '📍 Ponto exato da matriz marcado.'); }
       catch (e) { hint('bad', e.message); }
     });
+    $('#ob-cep').addEventListener('input', e => { e.target.value = fmtCep(e.target.value); });
     $('#ob-logout').addEventListener('click', () => { modalLocked = false; logout(); });
-    $('#ob-form').addEventListener('submit', e => {
+    $('#ob-form').addEventListener('submit', async e => {
       e.preventDefault();
       const err = $('#ob-error'), name = $('#ob-name').value.trim(), uf = $('#ob-uf').value, c = list[+$('#ob-city').value];
       const fail = m => { err.hidden = false; err.textContent = m; };
       if (!name) return fail('Informe o nome da transportadora.');
       if (!uf) return fail('Escolha o estado da matriz.');
       if (!c) return fail('Escolha a cidade da matriz.');
-      const coord = here || c.coord;
-      company = { name, units: [{ id: 'u1', type: 'matriz', city: `${c.name}, ${uf}`, coord }] };
+      const street = $('#ob-street').value.trim(), district = $('#ob-district').value.trim(), cep = fmtCep($('#ob-cep').value);
+      if (!street) return fail('Informe o endereço da matriz (rua e número).');
+      if (cep && cep.length !== 9) return fail('CEP incompleto. Use 8 números, ex: 91000-000.');
+      const address = street + (district ? ' - ' + district : '') + (cep ? ' · CEP ' + cep : '');
+      // posição: o ponto marcado > o endereço encontrado na internet > o centro da cidade
+      let coord = here, exact = !!here;
+      if (!coord) {
+        const btn = $('#ob-save'); btn.disabled = true; btn.textContent = 'Localizando o endereço…';
+        const r = await geocodeQuick([street, district, c.name, uf].filter(Boolean).join(', '));
+        btn.disabled = false; btn.textContent = 'Começar a usar';
+        if (r && haversineKm(r.coord, c.coord) < 60) { coord = r.coord; exact = true; } else coord = c.coord;
+      }
+      company = { name, units: [{ id: 'u1', type: 'matriz', city: `${c.name}, ${uf}`, address, coord }] };
       saveCompany();
       modalLocked = false; closeModal(true);
       syncCompanyUI(); renderAll();
       if (mapReady) map.setView(coord, 11);
-      toast('Empresa configurada', 'Agora cadastre o primeiro veículo na aba Frota.');
+      toast('Empresa configurada', exact ? 'Agora cadastre o primeiro veículo na aba Frota.' : 'Marquei a matriz no centro da cidade. Dá pra ajustar o ponto em Frota → Empresa e filiais.');
     });
   }
 
