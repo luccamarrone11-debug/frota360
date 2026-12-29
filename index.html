@@ -849,6 +849,9 @@
       .client-badge { margin-bottom:10px; padding:6px 10px; }
       .client-hero { padding:14px; }
     }
+    /* mapa de ruas: claro levemente suavizado; escuro = mesmo mapa invertido (nomes de rua continuam legíveis) */
+    .leaflet-tile-pane .leaflet-layer:not(.tiles-dark):not(.tiles-sat) { filter: saturate(.75) brightness(1.02); }
+    .leaflet-tile-pane .tiles-dark { filter: invert(1) hue-rotate(180deg) brightness(.9) contrast(.9) saturate(.45); }
   </style>
 </head>
 <body data-tab="map">
@@ -923,7 +926,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-4</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-5</b></div>
       </div>
     </section>
   </div>
@@ -1458,18 +1461,25 @@
   // devolve imagens escritas "API KEY REQUIRED", por isso saiu da lista.)
   const ESRI = { attribution: 'Tiles &copy; Esri', maxNativeZoom: 16, maxZoom: 19 };
   const ARC = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  // Mapa de ruas detalhado (nome de rua, nítido até o zoom máximo), no estilo dos apps de entrega.
+  // No tema escuro é o mesmo mapa com as cores invertidas por CSS (classe tiles-dark).
+  // Os mapas "canvas" cinza ficam só de reserva e não deixam aproximar além do que têm de detalhe.
+  const STREET = ARC + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}';
+  const OSM = { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { attribution: '&copy; OpenStreetMap', subdomains: 'abc', maxZoom: 19 } };
+  const CANVAS = { ...ESRI, maxZoom: 16 };
   const TILESETS = {
     light: [
-      // mapa "canvas" cinza-claro e limpo + camada só com nomes de cidades e estradas por cima
-      { url: ARC + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: ESRI },
-      { url: ARC + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', opts: { ...ESRI, maxNativeZoom: 19 } },
-      { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { attribution: '&copy; OpenStreetMap', subdomains: 'abc', maxZoom: 19 } }
+      { url: STREET, opts: { ...ESRI, maxNativeZoom: 19 } },
+      OSM,
+      { url: ARC + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: CANVAS }
     ],
     dark: [
-      { url: ARC + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: ESRI }
+      { url: STREET, opts: { ...ESRI, maxNativeZoom: 19, className: 'tiles-dark' } },
+      { url: OSM.url, opts: { ...OSM.opts, className: 'tiles-dark' } },
+      { url: ARC + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: CANVAS }
     ],
     satellite: [
-      { url: ARC + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', opts: { ...ESRI, maxNativeZoom: 18 } }
+      { url: ARC + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', opts: { ...ESRI, maxNativeZoom: 18, className: 'tiles-sat' } }
     ]
   };
   const tileIdx = { light: 0, dark: 0, satellite: 0 };
@@ -2351,7 +2361,7 @@
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-4' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-5' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
