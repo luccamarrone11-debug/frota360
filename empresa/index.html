@@ -926,7 +926,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-5</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-6</b></div>
       </div>
     </section>
   </div>
@@ -1467,13 +1467,19 @@
   const STREET = ARC + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}';
   const OSM = { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { attribution: '&copy; OpenStreetMap', subdomains: 'abc', maxZoom: 19 } };
   const CANVAS = { ...ESRI, maxZoom: 16 };
+  // 1ª opção: mapa VETORIAL (OpenFreeMap, grátis e sem chave). As ruas e os nomes são desenhados
+  // na hora, na resolução da tela: nítido em qualquer zoom e em telas retina/4K.
+  const OFM = 'https://tiles.openfreemap.org/styles/';
+  const VECTOR_LIB = { js: 'https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js', css: 'https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css', plugin: 'https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js' };
   const TILESETS = {
     light: [
+      { vector: OFM + 'liberty' },
       { url: STREET, opts: { ...ESRI, maxNativeZoom: 19 } },
       OSM,
       { url: ARC + 'Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: CANVAS }
     ],
     dark: [
+      { vector: OFM + 'dark' },
       { url: STREET, opts: { ...ESRI, maxNativeZoom: 19, className: 'tiles-dark' } },
       { url: OSM.url, opts: { ...OSM.opts, className: 'tiles-dark' } },
       { url: ARC + 'Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', opts: CANVAS }
@@ -1482,22 +1488,70 @@
       { url: ARC + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', labels: ARC + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', opts: { ...ESRI, maxNativeZoom: 18, className: 'tiles-sat' } }
     ]
   };
+  let vectorLib = null;   // promessa do carregamento do MapLibre
+  function loadVectorLib() {
+    if (vectorLib) return vectorLib;
+    const add = (tag, attrs) => new Promise((ok, bad) => { const el = document.createElement(tag); Object.assign(el, attrs); el.onload = ok; el.onerror = bad; document.head.appendChild(el); });
+    const timeout = new Promise((_, bad) => setTimeout(() => bad(new Error('timeout')), 15000));
+    vectorLib = Promise.race([timeout, (async () => {
+      const gl = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl');
+      if (!gl) throw new Error('sem WebGL');
+      add('link', { rel: 'stylesheet', href: VECTOR_LIB.css }).catch(() => {});
+      await add('script', { src: VECTOR_LIB.js });
+      await add('script', { src: VECTOR_LIB.plugin });
+      if (!window.maplibregl || !L.maplibreGL) throw new Error('biblioteca incompleta');
+    })()]);
+    return vectorLib;
+  }
   const tileIdx = { light: 0, dark: 0, satellite: 0 };
   const tileCache = {};
-  function getTiles(kind) {
-    const def = TILESETS[kind][tileIdx[kind]];
+  let vectorState = 'idle';   // idle → loading → ready | failed
+  function nextTiles(kind) {   // avança pro próximo servidor da lista e redesenha
+    tileIdx[kind]++; syncBaseLayer();
+  }
+  function getTiles(kind, idx = tileIdx[kind]) {
+    const def = TILESETS[kind][idx];
     if (!def) return null;
-    const key = kind + tileIdx[kind];
+    const key = kind + idx;
+    if (def.vector) {
+      if (vectorState === 'failed') { tileIdx[kind] = idx + 1; return getTiles(kind); }
+      if (vectorState !== 'ready') {
+        // enquanto a biblioteca carrega, mostra o mapa de imagens; depois troca sozinho pro vetorial
+        if (vectorState === 'idle') {
+          vectorState = 'loading';
+          loadVectorLib().then(() => { vectorState = 'ready'; syncBaseLayer(); })
+            .catch(e => { console.warn('Mapa vetorial indisponível, usando o de imagens:', e && e.message); vectorState = 'failed'; syncBaseLayer(); });
+        }
+        return getTiles(kind, idx + 1);
+      }
+      if (!tileCache[key]) {
+        let layer;
+        try { layer = L.maplibreGL({ style: def.vector, maxZoom: 20 }); } catch (e) { vectorState = 'failed'; return getTiles(kind); }
+        let ok = false;
+        const fail = why => { if (ok || tileIdx[kind] !== idx) return; console.warn('Mapa vetorial falhou, usando o de imagens:', why); if (map.hasLayer(layer)) map.removeLayer(layer); delete tileCache[key]; nextTiles(kind); };
+        layer.on('add', () => {
+          const m = layer.getMaplibreMap(); if (!m) return fail('sem mapa');
+          if (m.loaded()) { ok = true; $('#map-note').hidden = true; return; }
+          m.once('load', () => { ok = true; $('#map-note').hidden = true; });
+          m.on('error', e => { if (!ok) fail(e && e.error && e.error.message); });
+          setTimeout(() => { if (!ok) fail('demorou demais'); }, 15000);
+        });
+        tileCache[key] = layer;
+      }
+      return tileCache[key];
+    }
     if (!tileCache[key]) {
       const base = L.tileLayer(def.url, def.opts);
       const group = L.layerGroup([base]);
       if (def.labels) group.addLayer(L.tileLayer(def.labels, { ...def.opts, attribution: '' }));
-      let loaded = false, errors = 0;
+      let loaded = false, errors = 0, failed = false;
       base.on('tileload', () => { loaded = true; $('#map-note').hidden = true; });
       base.on('tileerror', () => {
-        if (loaded || ++errors !== 4) return;            // 4 falhas seguidas sem nenhum sucesso = servidor fora
+        if (loaded || ++errors < 4 || failed || tileIdx[kind] > idx) return;   // 4 falhas sem nenhum sucesso = servidor fora
+        if (tileIdx[kind] < idx) return;   // é só o mapa provisório enquanto o vetorial carrega: espera
+        failed = true;
         console.warn('Servidor de mapa sem resposta, tentando o próximo:', def.url);
-        tileIdx[kind]++; syncBaseLayer();
+        nextTiles(kind);
       });
       tileCache[key] = group;
     }
@@ -1508,6 +1562,11 @@
     Object.values(tileCache).forEach(l => map.hasLayer(l) && map.removeLayer(l));
     const layer = getTiles(mapMode === 'satellite' ? 'satellite' : currentTheme());
     if (layer) layer.addTo(map);
+    // zoom máximo: o vetorial e o mapa de ruas vão até 19; os cinza param no 16 (não esticar imagem)
+    const kind = mapMode === 'satellite' ? 'satellite' : currentTheme();
+    const cur = TILESETS[kind].find((d, i) => tileCache[kind + i] === layer);
+    map.setMaxZoom(cur && cur.opts && cur.opts.maxZoom ? cur.opts.maxZoom : 19);
+    if (map.getZoom() > map.getMaxZoom()) map.setZoom(map.getMaxZoom());
     $('#map-note').hidden = !!layer;
     restyleStates();
   }
@@ -2361,7 +2420,7 @@
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-5' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-6' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
