@@ -926,7 +926,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-6</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-7</b></div>
       </div>
     </section>
   </div>
@@ -979,10 +979,6 @@
       </div>
 
       <div id="map-view">
-        <div class="map-layer-toggle">
-          <button class="layer-btn active" data-layer="street" type="button">Mapa</button>
-          <button class="layer-btn" data-layer="satellite" type="button">Satélite</button>
-        </div>
         <div id="map"></div>
 
         <div class="client-journey-float" id="client-journey-float" hidden></div>
@@ -1620,18 +1616,12 @@
     map.on('zoomstart', () => $('#map').classList.add('is-zooming'));
     map.on('zoomend', () => { $('#map').classList.remove('is-zooming'); syncLabelClasses(); });
     syncLabelClasses();
-    $$('.layer-btn').forEach(btn => btn.addEventListener('click', () => {
-      $$('.layer-btn').forEach(b => b.classList.toggle('active', b === btn));
-      mapMode = btn.dataset.layer === 'satellite' ? 'satellite' : 'street';
-      syncBaseLayer(); restyleRoutes();
-    }));
     mapReady = true;
     buildStatesLayer();
     syncBaseLayer();
   } catch (err) {
     console.error('Mapa não pôde ser carregado:', err);
     $('#map').innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:#5c6b7e;font-size:13px;">O mapa precisa de conexão com a internet para carregar.<br>O restante do painel continua funcionando.</div>';
-    $('.map-layer-toggle').hidden = true;
   }
 
   function truckIcon(t, status) {
@@ -2420,7 +2410,7 @@
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-6' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-7' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
