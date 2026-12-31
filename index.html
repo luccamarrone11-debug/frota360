@@ -926,7 +926,7 @@
         </form>
 
         <div class="login-hint" id="login-hint"></div>
-        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-7</b></div>
+        <div class="lg-foot">Versão piloto · os dados ficam salvos só neste navegador.<br>Senhas e PINs nunca são guardados.<br><b style="font-family:var(--font-mono)">v29.12-8</b></div>
       </div>
     </section>
   </div>
@@ -1371,6 +1371,7 @@
   if (!trucks.every(t => company.units.some(u => u.id === t.unitId))) trucks = EMPRESA ? trucks.filter(t => company.units.some(u => u.id === t.unitId)) : defaultTrucks();
   const companyReady = () => !!(company.name && company.units.length);
   trucks.forEach(normalizeTruck);
+  function newLiveTopic() { return 'frota360-' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join(''); }
   function normalizeTruck(t) {
     if (!t.destUf) t.destUf = ufOf(t.destCoord);
     if (!t.client) t.client = 'Cliente';
@@ -1379,6 +1380,7 @@
     if (t.inFence === undefined) t.inFence = t.etapa === ETAPA_ENTREGUE;
     if (t.arrivedAt === undefined) t.arrivedAt = null;
     if (t.receivedBy === undefined) t.receivedBy = null;
+    if (EMPRESA && !t.live) t.live = { topic: newLiveTopic() };   // GPS do motorista chega por aqui, de outro celular
     return t;
   }
   let alerts = storage.get(KEYS.alerts, null);
@@ -1410,7 +1412,7 @@
   const waLink = (phone, text) => `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`;
   const fmtPhone = v => { const d = phoneDigits(v).replace(/^55(?=\d{10,11}$)/, ''); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : d; };
   const appUrl = () => location.href.split(/[?#]/)[0];
-  const driverAccessText = t => `Olá, ${t.driver}! Seu acesso ao app do motorista do Frota360:\n${appUrl()}\n\nEntre como Motorista com:\nPlaca: ${t.plate}\nPIN: ${driverPin(t)}\n\nNa viagem, toque em "Ligar GPS".`;
+  const driverAccessText = (t, url) => `Olá, ${t.driver}! Seu acesso ao app do motorista do Frota360 (${t.name}, placa ${t.plate}):\n${url}\n\nAbra o link e digite o PIN: ${driverPin(t)}\nNa viagem, toque em "Ligar GPS".`;
   const driverPin = t => t.trackingCode.replace(/\D/g, '').slice(-4);   // PIN do motorista = 4 últimos dígitos do código
   saveTrucks(); saveAlerts(); saveCompany();
 
@@ -1929,7 +1931,7 @@
             ? `<button type="button" class="mini-btn ok" data-action="maint" data-id="${t.id}">✓ Liberar veículo</button>`
             : `<button type="button" class="mini-btn danger" data-action="maint" data-id="${t.id}">🔧 Manutenção</button>`}
           <button type="button" class="mini-btn" data-action="link" data-id="${t.id}">🔗 Link do cliente</button>
-          ${t.driverPhone ? `<a class="mini-btn wa-mini" href="${esc(waLink(t.driverPhone, driverAccessText(t)))}" target="_blank" rel="noopener">💬 Acesso pro motorista</a>` : ''}
+          <button type="button" class="mini-btn wa-mini" data-action="driver" data-id="${t.id}">🚚 Acesso do motorista</button>
           <button type="button" class="mini-btn" data-action="edit" data-id="${t.id}">✎ Editar</button>
           <button type="button" class="mini-btn danger wide" data-action="delete" data-id="${t.id}">🗑 Remover veículo</button>
         </div>
@@ -2333,7 +2335,7 @@
 
     const etapa = Number($('#v-etapa').value);
     const t = { id: Date.now(), ...data, etapa, trackingCode: uniqueTrackingCode(), progressBase: 0, segmentStart: null, paused: null, maintenance: false,
-      roaded: false, deliveredAt: null, delayAlerted: false, arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, liveOnly: EMPRESA, originCoord: oc, destCoord: dc, destUf: ufOf(dc), route: [oc, dc] };
+      roaded: false, deliveredAt: null, delayAlerted: false, arrivedAt: null, receivedBy: null, inFence: false, leftOrigin: false, liveOnly: EMPRESA, live: EMPRESA ? { topic: newLiveTopic() } : undefined, originCoord: oc, destCoord: dc, destUf: ufOf(dc), route: [oc, dc] };
     resumeIfMoving(t, Date.now());
     trucks.push(t);
     addAlert({ title: 'Veículo cadastrado', desc: `${t.name} (${t.plate}) · ${originText(t)} → ${t.client} (${t.destination}). Código do cliente: ${t.trackingCode}.`, truck: t });
@@ -2410,7 +2412,7 @@
     }
     draw();
   }
-  const APP_VERSION = 'v29.12-7' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
+  const APP_VERSION = 'v29.12-8' + (EMPRESA ? ' · Empresa' : ' · Demonstração');
   function syncCompanyUI() {
     document.title = 'Frota360 · ' + APP_VERSION;
     const p = $('#sidebar .brand-text p');
@@ -2562,6 +2564,46 @@
   }
   const shareText = t => t.liveOnly && t.unitId === 'u-quick' ? 'Acompanhe minha chegada ao vivo pelo Frota360:'
     : `Olá, ${t.client}! Acompanhe ao vivo a sua carga${t.invoice ? ' (' + t.invoice + ')' : ''} pelo Frota360:`;
+  // link do motorista: leva os dados do veículo, então funciona no celular dele mesmo sem servidor
+  function driverUrl(t) {
+    if (!t.live) { ensureLive(t); saveTrucks(); }
+    return appUrl() + '?motorista=' + encodeURIComponent(t.plate) + '&d=' + b64urlEncode(JSON.stringify(snapshotOf(t)));
+  }
+  function openDriverAccess(id) {
+    const t = byId(id); if (!t) return;
+    const url = driverUrl(t), svg = qrSvg(url), text = driverAccessText(t, url);
+    openModal(`
+      <div class="modal-title">Acesso do motorista</div>
+      <div class="modal-sub">Mande este link pro <b>${esc(t.driver)}</b>. Ele abre no celular dele, digita o PIN <span class="pin-tag">${esc(driverPin(t))}</span> e liga o GPS. A posição aparece aqui no seu mapa.</div>
+      <div class="share-grid">
+        <div class="qr-box ${svg ? '' : 'empty-qr'}">${svg || 'QR Code indisponível sem internet'}</div>
+        <div>
+          <div class="share-url"><input id="drv-url" readonly value="${esc(url)}" aria-label="Link do motorista"><button type="button" class="btn-primary" id="drv-copy">Copiar</button></div>
+          <div class="share-note">Ou o motorista pode ler o QR Code com a câmera do celular.</div>
+          ${location.protocol === 'file:' ? `<div class="share-note warn">⚠ O app está aberto direto do arquivo. Pra funcionar no celular do motorista, use o site publicado.</div>` : ''}
+        </div>
+      </div>
+      <div class="modal-actions"><a class="wa-btn" href="${esc(t.driverPhone ? waLink(t.driverPhone, text) : 'https://wa.me/?text=' + encodeURIComponent(text))}" target="_blank" rel="noopener">${t.driverPhone ? 'WhatsApp pra ' + esc(fmtPhone(t.driverPhone)) : 'WhatsApp'}</a><button type="button" class="btn-ghost" data-close>Fechar</button></div>`);
+    $('#drv-copy').onclick = async () => {
+      try { await navigator.clipboard.writeText(text); toast('Acesso copiado', 'Link e PIN prontos pra colar.'); }
+      catch { const inp = $('#drv-url'); inp.focus(); inp.select(); }
+    };
+  }
+  // no celular do motorista: cadastra o veículo que veio no link (dados só deste aparelho)
+  function importDriverTruck(snap, plate) {
+    if (byPlate(plate)) return byPlate(plate);
+    const t = truckFromSnapshot(snap);
+    if (!t || plateKey(t.plate) !== plateKey(plate)) return null;
+    const u = { id: 'u-link-' + plateKey(plate), type: t._unit.type, city: t._unit.city, coord: t._unit.coord };
+    company.units = company.units.filter(x => x.id !== u.id).concat(u);
+    Object.assign(t, { id: Date.now(), shared: false, remote: true, unitId: u.id, segmentStart: null });
+    delete t._unit;
+    normalizeTruck(t);
+    trucks.push(t); saveTrucks(); saveCompany();
+    hydrateRoute(t);
+    return t;
+  }
+
   function copyTrackingLink(id) {
     const t = byId(id); if (!t) return;
     const url = trackingUrl(t);
@@ -2633,6 +2675,51 @@
       if (last) { liveRt.since = last.id; let d = null; try { d = JSON.parse(last.message); } catch {} if (applyLive(t, d)) renderAll(); }
     } catch { liveRt.err = true; }
   }
+  const fleetRt = { since: 0, seen: new Set(), err: false, busy: false };
+  async function livePollFleet() {
+    if (role !== 'transportadora' || fleetRt.busy) return;
+    const list = trucks.filter(t => t.live && t.live.topic && !t.remote && (t.etapa < ETAPA_ENTREGUE || !t.deliveredAt));
+    if (!list.length) return;
+    fleetRt.busy = true;
+    try {
+      const since = fleetRt.since || Math.floor(Date.now() / 1000) - 6 * 3600;
+      const r = await fetch(`${LIVE_HOST}${list.map(t => t.live.topic).join(',')}/json?poll=1&since=${since}`);
+      if (!r.ok) throw new Error('http ' + r.status);
+      const last = {};
+      for (const line of (await r.text()).split('\n')) {
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        if (m.event !== 'message' || fleetRt.seen.has(m.id)) continue;
+        fleetRt.seen.add(m.id); fleetRt.since = Math.max(fleetRt.since, m.time || 0);
+        last[m.topic] = m;
+      }
+      let changed = false;
+      for (const [topic, m] of Object.entries(last)) {
+        const t = list.find(x => x.live.topic === topic); let d = null; try { d = JSON.parse(m.message); } catch {}
+        if (!t) continue;
+        const before = { e: t.etapa, aa: t.arrivedAt, da: t.deliveredAt, pa: t.paused && t.paused.reason, on: !!(t.gps && t.gps.on) };
+        if (!applyLive(t, d)) continue;
+        changed = true;
+        fleetAlerts(t, before);
+      }
+      fleetRt.err = false;
+      if (changed) { saveTrucks(); renderAll(); }
+    } catch { fleetRt.err = true; }
+    fleetRt.busy = false;
+  }
+  // o que o motorista fez no celular dele vira alerta aqui na central
+  function fleetAlerts(t, b) {
+    const who = `${String(t.driver).trim().split(/\s+/)[0]} (${t.plate})`;
+    if (!b.on && t.gps && t.gps.on) addAlert({ title: 'Motorista ligou o GPS', desc: `${who}: a posição no mapa agora é a real do celular.`, truck: t });
+    if (t.etapa !== b.e && !t.arrivedAt) {
+      const msg = { 1: ['Motorista iniciou a jornada', `a caminho da coleta na ${originText(t)}.`], 2: ['Carga coletada', `carga de ${t.client} está no caminhão.`], 3: ['Viagem iniciada', `saiu para entregar em ${t.client} (${t.destination}).`] }[t.etapa];
+      if (msg && t.etapa > b.e) addAlert({ title: msg[0], desc: `${who}: ${msg[1]}`, truck: t });
+    }
+    if (!b.pa && t.paused) addAlert({ level: t.paused.reason === 'Problema mecânico' ? 'danger' : 'warn', title: t.paused.reason === 'Problema mecânico' ? 'Motorista reportou problema' : 'Parada registrada', desc: `${who} parou: ${t.paused.reason}.`, truck: t });
+    if (b.pa && !t.paused && !t.deliveredAt) addAlert({ title: 'Viagem retomada', desc: `${who} voltou a rodar.`, truck: t });
+    if (!b.aa && t.arrivedAt && !t.deliveredAt) { t.inFence = true; addAlert({ title: 'Chegou ao cliente', desc: `${t.name} (${t.plate}) está em ${t.client}. Aguardando o motorista confirmar a entrega.`, truck: t }); }
+    if (!b.da && t.deliveredAt) addAlert({ title: 'Entrega concluída', desc: `${t.name} (${t.plate}) entregou para ${t.client}${t.receivedBy ? ` · recebido por ${t.receivedBy}` : ''}.`, truck: t });
+  }
+  setInterval(livePollFleet, 8000);
   function startLivePoll() { if (liveRt.timer) return; livePoll(); liveRt.timer = setInterval(livePoll, 5000); }
   function clientLiveHTML(t) {
     if (!t.live) return '';
@@ -3144,11 +3231,11 @@
     } else if (loginRole === 'motorista') {
       if (!user) return setFieldError('field-user', 'Digite a placa do veículo.');
       const t = byPlate(user);
-      if (!t) return setFieldError('field-user', 'Placa não encontrada. Confira com a central.');
+      if (!t) return setFieldError('field-user', 'Placa não encontrada neste celular. Abra o link de acesso que a central te mandou.');
       if (pass !== driverPin(t)) return setFieldError('field-pass', 'PIN incorreto. O PIN aparece no card do veículo, na aba Frota.');
     } else {
       if (!user) return setFieldError('field-user', 'Digite o código de rastreio.');
-      if (!byCode(user)) return setFieldError('field-user', 'Código não encontrado. Confira com a transportadora.');
+      if (!byCode(user)) return setFieldError('field-user', 'Código não encontrado neste celular. Abra o link de rastreio que a transportadora te mandou.');
     }
     const btn = $('#login-btn'); btn.classList.add('loading'); btn.disabled = true;
     setTimeout(() => {
@@ -3194,6 +3281,7 @@
     syncTopbar();
     renderAll();
     if (mapReady) setTimeout(() => { map.invalidateSize(); fitMap(); }, 350);
+    if (role === 'transportadora') setTimeout(livePollFleet, 800);
     if (EMPRESA && role === 'transportadora') {
       if (!companyReady()) setTimeout(openOnboarding, 450);
       else if (!trucks.length && mapReady) setTimeout(() => map.setView(company.units[0].coord, 11), 400);
@@ -3257,7 +3345,7 @@
   $('#frota-grid').addEventListener('click', e => {
     const b = e.target.closest('[data-action]'); if (!b) return;
     const id = Number(b.dataset.id);
-    ({ pause: () => openStopModal(id), resume: () => resumeTruck(id), maint: () => toggleMaintenance(id), link: () => copyTrackingLink(id),
+    ({ pause: () => openStopModal(id), resume: () => resumeTruck(id), maint: () => toggleMaintenance(id), link: () => copyTrackingLink(id), driver: () => openDriverAccess(id),
        edit: () => openVehicleForm(id), delete: () => deleteTruck(id), focus: () => focusTruck(id) })[b.dataset.action]?.();
   });
   $('#alertas-list').addEventListener('click', e => {
@@ -3445,6 +3533,19 @@
       sharedTruck = null;
       setLoginRole('cliente'); $('#input-user').value = codeParam;
       setFieldError('field-user', 'Esse link de rastreio não é mais válido. Confira com a transportadora.');
+      return;
+    }
+    const drvParam = params.get('motorista');
+    if (drvParam) {   // link de acesso enviado ao motorista
+      let snap = null; try { snap = JSON.parse(b64urlDecode(params.get('d') || '')); } catch {}
+      const t = importDriverTruck(snap, drvParam);
+      history.replaceState(null, '', location.pathname);
+      const cur = session.get();
+      if (t && cur && cur.role === 'motorista' && plateKey(cur.plate) === plateKey(t.plate)) return startSession(cur);
+      setLoginRole('motorista'); $('#input-user').value = t ? t.plate : drvParam;
+      if (!t) return setFieldError('field-user', 'Esse link de acesso não é válido. Peça um novo para a central.');
+      $('#login-hint').innerHTML = `Olá, <b>${esc(t.driver)}</b>! Digite o PIN que a central te mandou.`;
+      setTimeout(() => $('#input-pass').focus(), 300);
       return;
     }
     const s = session.get();
